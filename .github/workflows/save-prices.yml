@@ -1,0 +1,62 @@
+name: Save prices
+
+# Polymarket keeps five-minute prices for about 60 days and Hyperliquid quarter-hour candles for 52, so every market's
+# hourly prices are saved here daily, and a copy is pinned on Kleros' IPFS on the 1st of each month and once the
+# market is decided, as each market's rule says.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      pin:
+        description: Pin a copy on IPFS now
+        type: boolean
+        default: false
+
+# The organisation's default token only reads; this workflow asks for write access itself
+permissions:
+  contents: write
+
+concurrency: save-prices
+
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Save each market's prices
+        env:
+          PIN: ${{ inputs.pin || '' }}
+        run: |
+          [ "$(date -u +%d)" = "01" ] && PIN=true
+          mkdir -p pins
+          for market in markets/*.json; do
+            name=$(basename "$market" .json)
+            output=$(python3 event_beta_answer.py "$market")
+            printf '### %s\n\n```\n%s\n```\n' "$name" "$output" >> "$GITHUB_STEP_SUMMARY"
+            record="records/$name.json"
+            pins="pins/$name.json"
+            [ -f "$pins" ] || echo "[]" > "$pins"
+            result=$(jq '.result' "$record")
+            last=$(jq '.[-1].result // null' "$pins")
+            # Monthly, or the first run after Polymarket closes the market
+            if [ "$PIN" = "true" ] || { [ "$result" != "null" ] && [ "$last" = "null" ]; }; then
+              cid=$(curl -sf --retry 3 -F "file=@$record" \
+                'https://kleros-api.netlify.app/.netlify/functions/upload-to-ipfs?operation=file&pinToGraph=true' \
+                | jq -er '.cids[0]' | sed 's|^/ipfs/|ipfs://|')
+              jq --arg cid "$cid" --arg at "$(date -u +%FT%TZ)" --argjson record "$(cat "$record")" \
+                '. + [{cid: $cid, at: $at, hours: ($record.asset | length), result: $record.result}]' "$pins" > "$pins.tmp"
+              mv "$pins.tmp" "$pins"
+              printf 'Pinned at %s\n\n' "$cid" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - name: Commit what changed
+        run: |
+          git add records pins
+          git diff --cached --quiet && exit 0
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Save prices $(date -u +%F)"
+          git push

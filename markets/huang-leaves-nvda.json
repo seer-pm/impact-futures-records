@@ -1,0 +1,9 @@
+{
+  "name": "NVDA if Jensen Huang leaves Nvidia again by 31 March 2027: change in percent, plus 100",
+  "event_page": "https://polymarket.com/event/jensen-huang-out-as-nvidia-ceo-again-byptptpt",
+  "yes_probability": { "polymarket": 7287078 },
+  "asset": { "hyperliquid": "xyz:NVDA" },
+  "reading_starts": "2027-01-01T00:00:00+00:00",
+  "reach_hours": 2,
+  "guess": 90
+}
